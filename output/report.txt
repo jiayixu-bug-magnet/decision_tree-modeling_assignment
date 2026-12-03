@@ -1,0 +1,92 @@
+Clinic no-shows: should the clinic overbook this slot?
+
+Data
+  file clinic_appointments.csv
+  rows 400   columns 8
+  no-shows 91 (22.8%)   checked-in 309
+  training appointments 280   no-show rate 22.9%
+  test appointments 120   no-show rate 22.5%
+  split test_size 0.30   stratify on no-show   random_state 42
+
+Model v1
+  family classification decision tree
+  outcome no_show, coded 1 for no-show and 0 for checked-in
+  features prior_no_shows, sms_reminder
+  max_depth 3   random_state 42
+  depth 3   leaves 6
+  features the tree splits on, starting from the root:
+  - prior no-shows: 2 or fewer prior no-shows, or 3 or more prior no-shows
+    - text reminder sent: no text reminder, or a text reminder was sent
+      - prior no-shows: no prior no-shows, or 1 or more prior no-shows
+      - prior no-shows: 1 or fewer prior no-shows, or 2 or more prior no-shows
+    - text reminder sent: no text reminder, or a text reminder was sent
+  Lead time, age, distance, new-patient status, and hour are not used.
+  A depth-3 tree offered all seven columns makes the same overbook/hold
+  call on every test appointment. Those five columns change no test decision.
+
+Tree
+|--- prior no-shows <= 2.50
+|   |--- text reminder sent <= 0.50
+|   |   |--- prior no-shows <= 0.50
+|   |   |   |--- weights: [46.00, 10.00] class: 0
+|   |   |--- prior no-shows >  0.50
+|   |   |   |--- weights: [23.00, 29.00] class: 1
+|   |--- text reminder sent >  0.50
+|   |   |--- prior no-shows <= 1.50
+|   |   |   |--- weights: [134.00, 5.00] class: 0
+|   |   |--- prior no-shows >  1.50
+|   |   |   |--- weights: [11.00, 5.00] class: 0
+|--- prior no-shows >  2.50
+|   |--- text reminder sent <= 0.50
+|   |   |--- weights: [0.00, 10.00] class: 1
+|   |--- text reminder sent >  0.50
+|   |   |--- weights: [2.00, 5.00] class: 1
+
+Plain-language rule, which matches the leaf class on every training and test row:
+  Overbook if the patient has 3 or more prior no-shows,
+  or has at least 1 prior no-show and was not sent a text.
+  Otherwise hold the slot.
+
+Fit
+Baseline, hold every slot, test appointments
+  TN  93   FP   0
+  FN  27   TP   0
+  accuracy 0.775
+  precision on no-shows undefined
+  recall on no-shows 0.000
+  value -$3,240   per appointment -$27
+  training accuracy 0.771
+
+v1 decision tree, test appointments
+  TN  86   FP   7
+  FN   7   TP  20
+  accuracy 0.883
+  precision on no-shows 0.741
+  recall on no-shows 0.741
+  value -$1,260   per appointment -$10.50
+  training accuracy 0.839
+  test accuracy 0.883
+  Training accuracy is not higher than test accuracy, so the tree did not memorize the training rows.
+
+Value
+  show, patient came: $0
+  no-show call, patient came (false overbook): -$60
+  show call, patient missed (empty slot): -$120
+  no-show call, patient missed: $0
+  baseline value on the 120 test appointments: -$3,240 (-$27 each)
+  v1 value on the same appointments: -$1,260 (-$10.50 each)
+  v1 is worth $16.50 more per test appointment ($1,980 across the 120)
+  Assumed volume: 20 appointments a day x 250 clinic days = 5,000 a year.
+  At that volume the same per-appointment gap is $82,500 a year.
+  The dollar table says overbook when a leaf's no-show rate is above 0.333.
+  Every leaf's majority class is on the same side of that line, so the class rule and the cost rule make the same call.
+
+Upcoming appointments
+  D: prior no-shows 1, text reminder 0, lead time 21 days, age 27, new patient 1
+     path: 2 or fewer prior no-shows -> no text reminder -> 1 or more prior no-shows
+     leaf 4: 23 checked in, 29 no-shows, out of 52 training appointments (55.8% no-show)
+     decision: overbook
+  E: prior no-shows 0, text reminder 1, lead time 3 days, age 61, new patient 0
+     path: 2 or fewer prior no-shows -> a text reminder was sent -> 1 or fewer prior no-shows
+     leaf 6: 134 checked in, 5 no-shows, out of 139 training appointments (3.6% no-show)
+     decision: hold
